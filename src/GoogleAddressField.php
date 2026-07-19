@@ -93,10 +93,12 @@ class GoogleAddressField extends TextField
         if ($api) {
             $array[] = $api
                 . '?'
-                . '&libraries=places'
+                . 'libraries=places'
+                . '&loading=async'
+                . '&v=weekly'
+                . '&callback=kickstartGoogleAddressField'
                 . '&key=' . Config::inst()->get(GoogleAddressField::class, 'api_key');
         }
-
         if ($js) {
             $array[] = $js;
         }
@@ -208,7 +210,7 @@ class GoogleAddressField extends TextField
     {
         $this->addExtraClass('text');
         foreach (self::js_requirements() as $jsFile) {
-            Requirements::javascript($jsFile, ['async' => true]);
+            Requirements::javascript($jsFile, ['async' => true, ]);
         }
 
         Requirements::customScript(
