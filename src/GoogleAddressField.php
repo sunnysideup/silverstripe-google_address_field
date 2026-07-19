@@ -95,7 +95,7 @@ class GoogleAddressField extends TextField
                 . '?'
                 . 'libraries=places'
                 . '&loading=async'
-                . '&v=weekly'
+                // . '&v=weekly'
                 . '&callback=kickstartGoogleAddressField'
                 . '&key=' . Config::inst()->get(GoogleAddressField::class, 'api_key');
         }

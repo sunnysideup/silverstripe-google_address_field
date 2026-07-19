@@ -1,57 +1,57 @@
 /**
  * This JS comes with the GoogleAddressField Field.
  *
- * It allows the user to find their address using the Google Places API.
+ * It allows the user to find their address using the Google
+ * GeoCoding API.
  *
- * 2025 update
- * -----------
- * `google.maps.places.Autocomplete` is no longer available to new customers
- * (as of 1 March 2025) and no longer receives fixes. This file now prefers
- * `google.maps.places.PlaceAutocompleteElement` and only falls back to the
- * legacy widget when the new one is unavailable (older API loads, older keys).
+ * @todo: integrate with GeoCoder for lookups of previous addresses... see http://jsfiddle.net/YphZw/
  *
- * The visible input becomes the `<gmp-place-autocomplete>` element; the
- * original Silverstripe input is kept in the DOM (hidden) so that the field
- * name, value and validation hooks all keep working as before.
+ * @see: https://developers.google.com/maps/documentation/javascript/places-autocomplete
  *
- * @see https://developers.google.com/maps/documentation/javascript/place-autocomplete-new
- * @see https://developers.google.com/maps/documentation/javascript/places-migration-overview
  */
-
 window.kickstartGoogleAddressField = function () {
   jQuery('input.text.googleaddress').each(function (i, el) {
     GoogleAddressFieldInstatiator.init(jQuery(el))
   })
 }
 
+// jQuery(document).ready(function () {
+//   jQuery('input.text.googleaddress').each(function (i, el) {
+//     console.log(el)
+//     GoogleAddressFieldInstatiator.init(jQuery(el))
+//   })
+//   GoogleAddressFieldInstatiator.attachInCMS()
+// })
+
 var GoogleAddressFieldInstatiator = {
   init: function (elements) {
     elements.each(function () {
       if (jQuery(this).attr('data-instantiated') === 'done') {
-        return
+      } else {
+        var options = jQuery(this).data()
+        options['name'] = jQuery(this).attr('name')
+        jQuery(this).attr('data-instantiated', 'done')
+        var field = new GoogleAddressField(options['name'])
+        for (var key in options) {
+          if (key === 'relatedfields') {
+            var value = options[key].replace(/&quot;/g, '"')
+            value = JSON.parse(value) // this is how you parse a string into JSON
+          } else {
+            var value = options[key]
+          }
+          if (value === 'false') {
+            value = false
+          }
+          if (value === 'true') {
+            value = true
+          }
+          if (!options.hasOwnProperty(key)) {
+            continue
+          }
+          field.setVar(key, value)
+        }
+        field.init()
       }
-      var options = jQuery(this).data()
-      options['name'] = jQuery(this).attr('name')
-      jQuery(this).attr('data-instantiated', 'done')
-      var field = new GoogleAddressField(options['name'])
-      for (var key in options) {
-        if (!Object.prototype.hasOwnProperty.call(options, key)) {
-          continue
-        }
-        var value = options[key]
-        if (key === 'relatedfields') {
-          value = String(value).replace(/&quot;/g, '"')
-          value = JSON.parse(value)
-        }
-        if (value === 'false') {
-          value = false
-        }
-        if (value === 'true') {
-          value = true
-        }
-        field.setVar(key, value)
-      }
-      field.init()
     })
   },
   attachInCMS: function () {
@@ -59,7 +59,9 @@ var GoogleAddressFieldInstatiator = {
       jQuery.entwine(function (jQuery) {
         jQuery('input.text.googleaddress').entwine({
           onmatch: function () {
-            GoogleAddressFieldInstatiator.init(jQuery(this))
+            jQuery('input.text.googleaddress').each(function (i, el) {
+              GoogleAddressFieldInstatiator.init(jQuery(el))
+            })
           }
         })
       })
@@ -76,63 +78,73 @@ var GoogleAddressField = function (fieldName) {
 
     /**
      * the default address for this form field (if any)...
+     *
      * @type String
      */
     defaultAddress: '',
 
     /**
      * name of the html field (e.g. MyInputField)
+     * this is provided by PHP using a small customScript
+     *
      * @type String
      */
     fieldName: fieldName,
 
     /**
-     * the original Silverstripe input (kept for value / name / validation).
+     * object that is being used to find the address.
+     * basically the jquery object of the input field in html
+     * This is set in the init method
      * @type jQueryObject
      */
     entryField: null,
 
     /**
      * div holding the input
+     * basically the jquery object of the input field in html
+     * This is set in the init method
      * @type jQueryObject
      */
     entryFieldHolder: null,
 
     /**
      * Right Label
+     * This is set in the init method
      * @type jQueryObject
      */
     entryFieldRightLabel: null,
 
     /**
      * Left Label
+     * This is set in the init method
      * @type jQueryObject
      */
     entryFieldLeftLabel: null,
 
     /**
-     * should we use the sensor on mobile phones to help?
+     * should we use the sensor on mobile
+     * phones to help?
      * @type Boolean
      */
     useSensor: false,
 
     /**
-     * the new google.maps.places.PlaceAutocompleteElement (preferred)
-     * @type HTMLElement|null
-     */
-    autocompleteElement: null,
-
-    /**
-     * legacy google.maps.places.Autocomplete (fallback only)
-     * @type Object|null
+     *
+     * @type autocomplete object provided by Google
      */
     autocomplete: null,
 
     /**
-     * true when the modern PlaceAutocompleteElement is in use
-     * @type Boolean
+     *
+     * @type autocompleteService object provided by Google
      */
-    usingNewApi: false,
+    autocompleteService: null,
+
+    /**
+     *
+     * @type autocompleteService object provided by Google
+     */
+    placesService: null,
 
     /**
      * based on format FormField: [GeocodingAddressType: format]
@@ -152,28 +164,25 @@ var GoogleAddressField = function (fieldName) {
     alwaysShowFields: true,
 
     /**
-     * optional whitelist of google place types.
-     * empty array = allow everything.
-     * @type Array
-     */
-    allowedTypes: [],
-
-    /**
+     *
      * @type String
      */
     findNewAddressText: '',
 
     /**
+     *
      * @type String
      */
     errorMessageMoreSpecific: '',
 
     /**
+     *
      * @type String
      */
     selectedOptionNotAllowed: '',
 
     /**
+     *
      * @type String
      */
     errorMessageAddressNotFound: '',
@@ -225,13 +234,14 @@ var GoogleAddressField = function (fieldName) {
     googleStaticMapLink: '',
 
     /**
-     * default width of static image
+     * default witdth of static image
      * @type Int
      */
     defaultWidthOfStaticImage: 300,
 
     /**
      * default height of static image
+     * you can override this by
      * @type Int
      */
     defaultHeightOfStaticImage: 300,
@@ -239,7 +249,7 @@ var GoogleAddressField = function (fieldName) {
     /**
      * @type string
      */
-    urlForViewGoogleMapLink: 'https://maps.google.com/maps/search/',
+    urlForViewGoogleMapLink: 'http://maps.google.com/maps/search/',
 
     /**
      * @type string
@@ -253,42 +263,33 @@ var GoogleAddressField = function (fieldName) {
     percentageToBeCompleted: 0.25,
 
     /**
-     * Table 3 place type (e.g. address, geocode, establishment, (cities))
+     * @see: https://developers.google.com/maps/documentation/javascript/places-autocomplete#add_autocomplete
      * @type {String}
      */
     typeToBeReturned: 'address',
 
     /**
-     * Restrict search to country / countries. Comma separated ISO-3166 codes.
+     * Restrict search to country (currently only one country at the time is supported)
      * @type String
      */
     restrictToCountryCode: '',
 
     /**
-     * guards against the same selection being handled twice
-     * (older builds fire gmp-placeselect, newer ones fire gmp-select)
-     * @type Number
-     */
-    lastSelectionAt: 0,
-
-    /**
-     * this method sets up all the listeners and the basic state.
+     *
+     * this method sets up all the listeners
+     * and the basic state.
      */
     init: function () {
-      if (typeof google === 'undefined' || typeof google.maps === 'undefined') {
-        console.warn(
-          'GoogleAddressField: the Google Maps library is not loaded.'
-        )
+      // check if google exists...
+      if (typeof google === 'undefined') {
+        console.debug('google map library is not loaded!')
         jQuery('.field.googleaddress').hide()
-        geocodingFieldVars.alwaysShowFields = true
+        this.alwaysShowFields = true
         return
       }
-
       if (typeof GoogleAddressFieldStatics !== 'undefined') {
         for (var key in GoogleAddressFieldStatics) {
-          if (
-            Object.prototype.hasOwnProperty.call(GoogleAddressFieldStatics, key)
-          ) {
+          if (GoogleAddressFieldStatics.hasOwnProperty(key)) {
             geocodingFieldVars[key] = GoogleAddressFieldStatics[key]
           }
         }
@@ -297,451 +298,133 @@ var GoogleAddressField = function (fieldName) {
       geocodingFieldVars.entryField = jQuery(
         'input[name="' + geocodingFieldVars.fieldName + '"]'
       )
-      if (!geocodingFieldVars.entryField.length) {
-        return
-      }
-      geocodingFieldVars.entryFieldHolder =
-        geocodingFieldVars.entryField.closest('div.field')
+      geocodingFieldVars.entryFieldHolder = jQuery(
+        geocodingFieldVars.entryField
+      ).closest('div.field')
       geocodingFieldVars.entryFieldRightLabel =
         geocodingFieldVars.entryFieldHolder.find('label.right')
       geocodingFieldVars.entryFieldLeftLabel =
         geocodingFieldVars.entryFieldHolder.find('label.left')
 
+      // clean up affected fields
+      // geocodingFieldVars.clearFields();
       geocodingFieldVars.hideFields()
+
+      // set basic classes for input field
+
       geocodingFieldVars.setResults('no')
       geocodingFieldVars.updateEntryFieldStatus()
 
-      geocodingFieldVars.addBypassListeners()
-
-      if (geocodingFieldVars.alreadyHasValues()) {
-        if (!geocodingFieldVars.entryFieldHolder.is(':hidden')) {
-          geocodingFieldVars.showFields()
-          geocodingFieldVars.entryFieldLeftLabel.text(
-            geocodingFieldVars.findNewAddressText
-          )
+      // set up auto-complete stuff
+      var fieldID = geocodingFieldVars.entryField.attr('id')
+      var autocompleteConfig = { types: [geocodingFieldVars.typeToBeReturned] }
+      if (geocodingFieldVars.restrictToCountryCode) {
+        autocompleteConfig.componentRestrictions = {
+          country: geocodingFieldVars.restrictToCountryCode
         }
       }
-
-      geocodingFieldVars.entryFieldHolder
-        .find(geocodingFieldVars.viewGoogleMapLinkSelector)
-        .attr('target', '_googleMap')
-
-      // validation: never submit with the detail fields hidden
-      geocodingFieldVars.entryField
-        .closest('form')
-        .on('click', 'input[type=submit], button[type=submit]', function () {
-          geocodingFieldVars.showFields()
-        })
-
-      geocodingFieldVars
-        .loadPlacesLibrary()
-        .then(function (placesLibrary) {
-          var lib = placesLibrary || google.maps.places
-          if (lib && typeof lib.PlaceAutocompleteElement === 'function') {
-            geocodingFieldVars.setUpPlaceAutocompleteElement(lib)
-          } else if (lib && typeof lib.Autocomplete === 'function') {
-            geocodingFieldVars.setUpLegacyAutocomplete(lib)
-          } else {
-            console.warn(
-              'GoogleAddressField: no Places autocomplete available.'
-            )
-            geocodingFieldVars.alwaysShowFields = true
-            geocodingFieldVars.showFields()
-            return
-          }
-          geocodingFieldVars.prefillFromExistingValue()
-        })
-        .catch(function (e) {
-          console.warn(
-            'GoogleAddressField: could not load the Places library.',
-            e
-          )
-          geocodingFieldVars.alwaysShowFields = true
-          geocodingFieldVars.showFields()
-        })
-    },
-
-    /**
-     * @return Promise
-     */
-    loadPlacesLibrary: function () {
-      if (typeof google.maps.importLibrary === 'function') {
-        return google.maps.importLibrary('places')
-      }
-      return Promise.resolve(google.maps.places)
-    },
-
-    /* ------------------------------------------------------------------ */
-    /* modern: PlaceAutocompleteElement                                    */
-    /* ------------------------------------------------------------------ */
-
-    setUpPlaceAutocompleteElement: function (lib) {
-      geocodingFieldVars.injectStyles()
-
-      var options = {}
-      if (geocodingFieldVars.typeToBeReturned) {
-        options.includedPrimaryTypes = [geocodingFieldVars.typeToBeReturned]
-      }
-      var regionCodes = geocodingFieldVars.getRegionCodes()
-      if (regionCodes.length) {
-        options.includedRegionCodes = regionCodes
-      }
-
-      var element
-      try {
-        element = new lib.PlaceAutocompleteElement(options)
-      } catch (e) {
-        // an unsupported includedPrimaryTypes value throws - retry unrestricted
-        if (geocodingFieldVars.debug) {
-          console.debug(
-            'GoogleAddressField: retrying without includedPrimaryTypes',
-            e
-          )
-        }
-        delete options.includedPrimaryTypes
-        element = new lib.PlaceAutocompleteElement(options)
-      }
-
-      geocodingFieldVars.usingNewApi = true
-      geocodingFieldVars.autocompleteElement = element
-
-      var id = geocodingFieldVars.entryField.attr('id')
-      if (id) {
-        element.id = id + '_PlaceAutocomplete'
-      }
-      element.setAttribute('class', 'googleaddress-autocomplete')
-
-      // keep the original input for the form post, but out of sight / out of tab order
-      geocodingFieldVars.entryField
-        .addClass('googleaddress-original-input')
-        .attr('tabindex', '-1')
-        .attr('aria-hidden', 'true')
-        .removeAttr('required')
-      geocodingFieldVars.entryField.after(element)
-
-      geocodingFieldVars.copyLabelAndPlaceholder()
-
-      var handleSelect = function (event) {
-        geocodingFieldVars.handlePlaceSelection(event)
-      }
-      element.addEventListener('gmp-select', handleSelect)
-      element.addEventListener('gmp-placeselect', handleSelect)
-      element.addEventListener('gmp-error', function (event) {
-        console.warn('GoogleAddressField: place request failed.', event)
-      })
-
-      // "input" is a composed event, so it crosses the shadow boundary.
-      element.addEventListener('input', function (event) {
-        var source =
-          (event.composedPath && event.composedPath()[0]) || event.target
-        if (source && typeof source.value === 'string') {
-          geocodingFieldVars.entryField.val(source.value)
-        }
-        geocodingFieldVars.onEntryFieldInput()
-      })
-      element.addEventListener('focusin', function () {
-        geocodingFieldVars.onEntryFieldFocusIn()
-      })
-      element.addEventListener('focusout', function () {
-        geocodingFieldVars.onEntryFieldFocusOut()
-      })
-      element.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter') {
-          // never submit the form from the lookup box
-          event.preventDefault()
-        }
-      })
-    },
-
-    /**
-     * @param Event event - gmp-select or gmp-placeselect
-     */
-    handlePlaceSelection: function (event) {
-      var now = Date.now()
-      if (now - geocodingFieldVars.lastSelectionAt < 250) {
-        return
-      }
-      geocodingFieldVars.lastSelectionAt = now
-
-      var detail = event.detail || event
-      var place = detail.place || null
-      var prediction = detail.placePrediction || null
-      if (!place && prediction && typeof prediction.toPlace === 'function') {
-        place = prediction.toPlace()
-      }
-      if (!place) {
-        return
-      }
-
-      place
-        .fetchFields({
-          fields: ['addressComponents', 'formattedAddress', 'types', 'location']
-        })
-        .then(function (response) {
-          var resolved = (response && response.place) || place
-          geocodingFieldVars.fillInAddress(
-            geocodingFieldVars.normalisePlace(resolved)
-          )
-        })
-        .catch(function (e) {
-          console.warn('GoogleAddressField: could not fetch place details.', e)
-          geocodingFieldVars.entryField.val(
-            geocodingFieldVars.errorMessageAddressNotFound
-          )
-        })
-    },
-
-    /**
-     * converts a Place (new API, camelCase) into the legacy shape used below.
-     *
-     * @param Object place
-     * @return Object
-     */
-    normalisePlace: function (place) {
-      if (!place || place.address_components) {
-        return place
-      }
-      var normalised = {
-        formatted_address: place.formattedAddress || '',
-        types: place.types || [],
-        address_components: []
-      }
-      var components = place.addressComponents || []
-      for (var i = 0; i < components.length; i++) {
-        var component = components[i]
-        normalised.address_components.push({
-          long_name: component.longText || component.long_name || '',
-          short_name: component.shortText || component.short_name || '',
-          types: component.types || []
-        })
-      }
-      return normalised
-    },
-
-    /**
-     * @return Array
-     */
-    getRegionCodes: function () {
-      var raw = geocodingFieldVars.restrictToCountryCode
-      if (!raw) {
-        return []
-      }
-      if (Array.isArray(raw)) {
-        return raw
-      }
-      return String(raw)
-        .split(',')
-        .map(function (code) {
-          return code.trim().toLowerCase()
-        })
-        .filter(function (code) {
-          return code.length > 0
-        })
-    },
-
-    /**
-     * the inner <input> lives inside the element (light or shadow DOM
-     * depending on the release), so look in both.
-     *
-     * @return HTMLInputElement|null
-     */
-    getVisibleInput: function () {
-      if (!geocodingFieldVars.usingNewApi) {
-        return geocodingFieldVars.entryField.get(0) || null
-      }
-      var element = geocodingFieldVars.autocompleteElement
-      if (!element) {
-        return null
-      }
-      return (
-        element.querySelector('input') ||
-        (element.shadowRoot ? element.shadowRoot.querySelector('input') : null)
+      var fieldForAutocomplete = document.getElementById(fieldID)
+      geocodingFieldVars.autocomplete = new google.maps.places.Autocomplete(
+        fieldForAutocomplete,
+        autocompleteConfig
       )
-    },
 
-    /**
-     * @param String value
-     */
-    setVisibleInputValue: function (value) {
-      geocodingFieldVars.entryField.val(value)
-      if (!geocodingFieldVars.usingNewApi) {
-        return
-      }
-      var input = geocodingFieldVars.getVisibleInput()
-      if (input) {
-        input.value = value
-      } else if (geocodingFieldVars.autocompleteElement) {
-        try {
-          geocodingFieldVars.autocompleteElement.value = value
-        } catch (e) {
-          /* not settable in this release - ignore */
-        }
-      }
-    },
-
-    /**
-     * @param Boolean required
-     */
-    setVisibleInputRequired: function (required) {
-      var input = geocodingFieldVars.getVisibleInput()
-      if (!input) {
-        return
-      }
-      if (required) {
-        input.setAttribute('required', 'required')
-      } else {
-        input.removeAttribute('required')
-      }
-    },
-
-    /**
-     * carry the placeholder and label association across to the new element.
-     */
-    copyLabelAndPlaceholder: function () {
-      var attempts = 0
-      var apply = function () {
-        var input = geocodingFieldVars.getVisibleInput()
-        if (!input) {
-          if (attempts++ < 20) {
-            window.setTimeout(apply, 100)
-          }
-          return
-        }
-        var placeholder = geocodingFieldVars.entryField.attr('placeholder')
-        if (placeholder) {
-          input.setAttribute('placeholder', placeholder)
-        }
-        var id = geocodingFieldVars.entryField.attr('id')
-        var label = id
-          ? geocodingFieldVars.entryFieldHolder.find('label[for="' + id + '"]')
-          : null
-        if (label && label.length && input.id) {
-          label.attr('for', input.id)
-        }
-      }
-      apply()
-    },
-
-    /**
-     * one small stylesheet, added once per page.
-     */
-    injectStyles: function () {
-      if (document.getElementById('googleaddressfield-styles')) {
-        return
-      }
-      var style = document.createElement('style')
-      style.id = 'googleaddressfield-styles'
-      style.textContent = [
-        'input.googleaddress-original-input{position:absolute!important;width:1px;height:1px;',
-        'padding:0;margin:-1px;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);',
-        'white-space:nowrap;}',
-        '.googleaddress-autocomplete{display:block;width:100%;}'
-      ].join('')
-      document.head.appendChild(style)
-    },
-
-    /* ------------------------------------------------------------------ */
-    /* legacy fallback: google.maps.places.Autocomplete                    */
-    /* ------------------------------------------------------------------ */
-
-    setUpLegacyAutocomplete: function (lib) {
-      console.warn(
-        'GoogleAddressField: falling back to the deprecated google.maps.places.Autocomplete.'
+      geocodingFieldVars.autocompleteService =
+        new google.maps.places.AutocompleteService()
+      geocodingFieldVars.placesService = new google.maps.places.PlacesService(
+        geocodingFieldVars.entryField.get(0)
       )
-      geocodingFieldVars.usingNewApi = false
-
-      var config = { types: [geocodingFieldVars.typeToBeReturned] }
-      var regionCodes = geocodingFieldVars.getRegionCodes()
-      if (regionCodes.length) {
-        config.componentRestrictions = { country: regionCodes }
-      }
-      var input = geocodingFieldVars.entryField.get(0)
-      geocodingFieldVars.autocomplete = new lib.Autocomplete(input, config)
 
       google.maps.event.addListener(
         geocodingFieldVars.autocomplete,
         'place_changed',
         function () {
-          geocodingFieldVars.fillInAddress(
-            geocodingFieldVars.normalisePlace(
-              geocodingFieldVars.autocomplete.getPlace()
-            )
-          )
+          geocodingFieldVars.fillInAddress()
         }
       )
 
+      // add listeners
       geocodingFieldVars.entryField
-        .on('focusin', function () {
-          geocodingFieldVars.onEntryFieldFocusIn()
+        .focusin(function () {
+          geocodingFieldVars.hideFields()
+          // use sensor ..
+          if (geocodingFieldVars.useSensor) {
+            if (navigator.geolocation) {
+              navigator.geolocation.getCurrentPosition(function (position) {
+                var geolocation = new google.maps.LatLng(
+                  position.coords.latitude,
+                  position.coords.longitude
+                )
+                geocodingFieldVars.autocomplete.setBounds(
+                  new google.maps.LatLngBounds(geolocation, geolocation)
+                )
+              })
+            }
+          }
+          geocodingFieldVars.updateEntryFieldStatus()
         })
-        .on('focusout', function () {
-          geocodingFieldVars.onEntryFieldFocusOut()
+        .focusout(function () {
+          if (geocodingFieldVars.hasResults()) {
+            geocodingFieldVars.showFields()
+          }
+          geocodingFieldVars.updateEntryFieldStatus()
         })
-        .on('keypress', function (e) {
-          if (e.which === 13) {
+        .keypress(function (e) {
+          var code = e.which
+          if (code == 13) {
             return false
           }
         })
-        .on('input propertychange paste', function () {
-          geocodingFieldVars.onEntryFieldInput()
-        })
-    },
-
-    /* ------------------------------------------------------------------ */
-    /* shared behaviour                                                    */
-    /* ------------------------------------------------------------------ */
-
-    onEntryFieldFocusIn: function () {
-      geocodingFieldVars.hideFields()
-      if (geocodingFieldVars.useSensor && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(function (position) {
-          geocodingFieldVars.applyLocationBias(
-            position.coords.latitude,
-            position.coords.longitude
-          )
-        })
-      }
-      geocodingFieldVars.updateEntryFieldStatus()
-    },
-
-    onEntryFieldFocusOut: function () {
-      if (geocodingFieldVars.hasResults()) {
-        geocodingFieldVars.showFields()
-      }
-      geocodingFieldVars.updateEntryFieldStatus()
-    },
-
-    onEntryFieldInput: function () {
-      if (geocodingFieldVars.hasResults()) {
-        geocodingFieldVars.clearFields()
-        geocodingFieldVars.setResults('no')
-      }
-      geocodingFieldVars.updateEntryFieldStatus()
-    },
-
-    /**
-     * @param Float lat
-     * @param Float lng
-     */
-    applyLocationBias: function (lat, lng) {
-      if (geocodingFieldVars.usingNewApi) {
-        if (geocodingFieldVars.autocompleteElement) {
-          geocodingFieldVars.autocompleteElement.locationBias = {
-            center: { lat: lat, lng: lng },
-            radius: 20000
+        .on('input propertychange paste', function (e) {
+          // tab
+          if (geocodingFieldVars.hasResults()) {
+            geocodingFieldVars.clearFields()
+            geocodingFieldVars.setResults('no')
+            geocodingFieldVars.updateEntryFieldStatus()
           }
-        }
-        return
-      }
-      if (geocodingFieldVars.autocomplete) {
-        var point = new google.maps.LatLng(lat, lng)
-        geocodingFieldVars.autocomplete.setBounds(
-          new google.maps.LatLngBounds(point, point)
-        )
-      }
-    },
+          // or...if ( e.which == 13 ) e.preventDefault();
+        })
 
-    addBypassListeners: function () {
+      /**
+       * to do ....
+       * make the hack below work with rest of code!
+       */
+      ;(function pacSelectFirst (input) {
+        // store the original event binding function
+        var _addEventListener = input.addEventListener
+          ? input.addEventListener
+          : input.attachEvent
+        function addEventListenerWrapper (type, listener) {
+          // Simulate a 'down arrow' keypress on hitting 'return' when no pac suggestion is selected,
+          // and then trigger the original listener.
+          if (type == 'keydown') {
+            var orig_listener = listener
+            listener = function (event) {
+              var suggestion_selected = jQuery('.pac-item-selected').length > 0
+              if (event.which == 13 && !suggestion_selected) {
+                var simulated_downarrow = jQuery.Event('keydown', {
+                  keyCode: 40,
+                  which: 40
+                })
+                orig_listener.apply(input, [simulated_downarrow])
+              }
+
+              orig_listener.apply(input, [event])
+            }
+          }
+
+          _addEventListener.apply(input, [type, listener])
+        }
+
+        input.addEventListener = addEventListenerWrapper
+        input.attachEvent = addEventListenerWrapper
+        // geocodingFieldVars.autocomplete = new google.maps.places.Autocomplete(
+        //   input,
+        //   autocompleteConfig
+        // );
+      })(fieldForAutocomplete)
+
+      // bypass
       geocodingFieldVars.entryFieldHolder.on(
         'click',
         geocodingFieldVars.bypassSelector,
@@ -754,6 +437,7 @@ var GoogleAddressField = function (fieldName) {
           return false
         }
       )
+      // return from bypass
       jQuery(geocodingFieldVars.returnSelector).on('click', function (e) {
         e.preventDefault()
         geocodingFieldVars.hideFields()
@@ -762,293 +446,317 @@ var GoogleAddressField = function (fieldName) {
         )
         return false
       })
-    },
-
-    /**
-     * If the field already holds an address (saved record, or a configured
-     * default), resolve it through the Geocoder. This replaces the deprecated
-     * AutocompleteService / PlacesService round trip.
-     */
-    prefillFromExistingValue: function () {
-      var existing = jQuery.trim(geocodingFieldVars.entryField.val() || '')
-      var address = existing
+      if (geocodingFieldVars.alreadyHasValues()) {
+        if (geocodingFieldVars.entryFieldHolder.is(':hidden')) {
+        } else {
+          geocodingFieldVars.showFields()
+          geocodingFieldVars.entryFieldLeftLabel.text(
+            geocodingFieldVars.findNewAddressText
+          )
+        }
+      }
+      geocodingFieldVars.entryFieldHolder
+        .find(geocodingFieldVars.viewGoogleMapLinkSelector)
+        .attr('target', '_googleMap')
+      if (geocodingFieldVars.entryField.val().length > 0) {
+        geocodingFieldVars.autocompleteService.getQueryPredictions(
+          {
+            input: geocodingFieldVars.entryField.val()
+          },
+          geocodingFieldVars.getfirstResult
+        )
+        // to do - to be completed!
+        geocodingFieldVars.entryField.attr(
+          'placeholder',
+          geocodingFieldVars.entryField.val()
+        )
+        geocodingFieldVars.entryField.val('')
+        // google.maps.event.trigger(geocodingFieldVars.autocomplete, 'place_changed');
+        // console.debug(geocodingFieldVars.autocomplete);
+      }
       if (
         typeof geocodingFieldVars.defaultAddress === 'string' &&
         geocodingFieldVars.defaultAddress.length > 0
       ) {
-        address = geocodingFieldVars.defaultAddress
+        geocodingFieldVars.loadDefaultAddress()
+        geocodingFieldVars.entryField.val(geocodingFieldVars.defaultAddress)
       }
-      if (!address) {
-        return
-      }
-      geocodingFieldVars.setVisibleInputValue(address)
-      geocodingFieldVars.geocodeAddress(address)
+
+      // validation
+      jQuery(geocodingFieldVars.entryField)
+        .closest('form')
+        .on('click', 'input[type=submit]', function (e) {
+          geocodingFieldVars.showFields()
+        })
     },
 
-    /**
-     * @param String address
-     */
-    geocodeAddress: function (address) {
-      if (typeof google.maps.Geocoder !== 'function') {
-        return
-      }
-      var geocoder = new google.maps.Geocoder()
-      geocoder.geocode({ address: address }, function (results, status) {
-        if (status === 'OK' && results && results.length > 0) {
-          geocodingFieldVars.fillInAddress(
-            geocodingFieldVars.normalisePlace(results[0])
-          )
-        } else if (geocodingFieldVars.debug) {
-          console.debug('GoogleAddressField: geocoder returned ' + status)
-        }
-      })
-    },
-
-    /**
-     * @param Object place - in the legacy shape (see normalisePlace)
-     */
     fillInAddress: function (place) {
-      geocodingFieldVars.setResults('no')
+      var updated = false
+      if (typeof place === 'undefined') {
+        var place = geocodingFieldVars.autocomplete.getPlace()
+      }
+      geocodingFieldVars.entryField.attr('data-has-result', 'no')
       if (geocodingFieldVars.debug) {
         console.log(place)
       }
-      if (typeof place === 'undefined' || place === null) {
-        return
-      }
-
-      var addressComponents = place.address_components || place.types
-      var placeIsSpecificEnough = typeof addressComponents !== 'undefined'
-      var mapLink = geocodingFieldVars.entryFieldHolder.find(
-        geocodingFieldVars.viewGoogleMapLinkSelector
-      )
-
-      if (!placeIsSpecificEnough) {
-        geocodingFieldVars.setVisibleInputValue(
-          geocodingFieldVars.errorMessageMoreSpecific
-        )
-        mapLink
-          .attr('href', geocodingFieldVars.urlForViewGoogleMapLink)
-          .html('')
-        geocodingFieldVars.updateEntryFieldStatus()
-        return
-      }
-
-      var escapedAddress = encodeURIComponent(place.formatted_address || '')
-      mapLink.attr(
-        'href',
-        geocodingFieldVars.urlForViewGoogleMapLink + escapedAddress
-      )
-      var staticMapImageLink =
-        geocodingFieldVars.getStaticMapImage(escapedAddress)
-      if (staticMapImageLink) {
-        mapLink.html(
-          '<div class="static-image-holder"><img src="' +
-            staticMapImageLink +
-            '" alt="Google Map" /></div>'
-        )
-      } else {
-        mapLink.html(geocodingFieldVars.linkLabelToViewMap)
-      }
-
-      if (!place.address_components) {
-        geocodingFieldVars.setVisibleInputValue(
-          geocodingFieldVars.errorMessageAddressNotFound
-        )
-        geocodingFieldVars.updateEntryFieldStatus()
-        return
-      }
-
-      place.address_components.push({
-        long_name: place.formatted_address,
-        short_name: place.formatted_address,
-        types: ['formatted_address']
-      })
-
-      for (var formField in geocodingFieldVars.relatedFields) {
-        if (
-          !Object.prototype.hasOwnProperty.call(
-            geocodingFieldVars.relatedFields,
-            formField
-          )
-        ) {
-          continue
+      // if(geocodingFieldVars.debug) {console.log(geocodingFieldVars.autocomplete);}
+      var placeIsSpecificEnough = false
+      if (typeof place !== 'undefined') {
+        var addressComponents = place.address_components
+        if (typeof addressComponents === 'undefined') {
+          addressComponents = place.types
         }
-        var previousValues = []
-        var fieldToSet = geocodingFieldVars.getRelatedField(formField)
-        if (!fieldToSet.length) {
-          if (geocodingFieldVars.debug) {
-            console.debug(
-              'E ----- could not find form field named: ' + formField
+        if (typeof addressComponents !== 'undefined') {
+          placeIsSpecificEnough = true
+        }
+        var mapLink = geocodingFieldVars.entryFieldHolder.find(
+          geocodingFieldVars.viewGoogleMapLinkSelector
+        )
+        if (placeIsSpecificEnough) {
+          var escapedAddress = encodeURIComponent(place.formatted_address)
+          mapLink.attr(
+            'href',
+            geocodingFieldVars.urlForViewGoogleMapLink + escapedAddress
+          )
+          var staticMapImageLink =
+            geocodingFieldVars.getStaticMapImage(escapedAddress)
+          if (staticMapImageLink) {
+            mapLink.html(
+              '<div class="static-image-holder"><img src="' +
+                staticMapImageLink +
+                '" alt="Google Map" /></div>'
+            )
+          } else {
+            mapLink.html(geocodingFieldVars.linkLabelToViewMap)
+          }
+          if (place && place.address_components) {
+            place.address_components.push({
+              long_name: place.formatted_address,
+              short_name: place.formatted_address,
+              types: ['formatted_address']
+            })
+            for (var formField in geocodingFieldVars.relatedFields) {
+              if (geocodingFieldVars.relatedFields.hasOwnProperty(formField)) {
+                var previousValues = []
+                // reset field and show it...
+                var fieldToSet = jQuery(
+                  "input[name='" +
+                    formField +
+                    "'],select[name='" +
+                    formField +
+                    "'],textarea[name='" +
+                    formField +
+                    "']"
+                )
+                var holderToSet = jQuery(fieldToSet).closest('div.field')
+                // holderToSet.removeClass("geoCodingSet");
+                if (fieldToSet.length > 0) {
+                  fieldToSet.show().val('')
+                  if (geocodingFieldVars.debug) {
+                    console.debug(
+                      '- checking form field: ' +
+                        formField +
+                        ' now searching for data ...'
+                    )
+                  }
+                  for (var j = 0; j < place.address_components.length; j++) {
+                    if (geocodingFieldVars.debug) {
+                      console.debug(
+                        '- ----- ----- ----- provided information: ' +
+                          place.address_components[j].long_name
+                      )
+                    }
+                    for (
+                      var k = 0;
+                      k < place.address_components[j].types.length;
+                      k++
+                    ) {
+                      var googleType = place.address_components[j].types[k]
+                      // make sure the street number in the address components is the same as the number entered by in the autocomplete field
+                      if (
+                        googleType == 'street_number' &&
+                        geocodingFieldVars.getStreetNumberFromInput()
+                      ) {
+                        var inputStreetNumber =
+                          geocodingFieldVars.getStreetNumberFromInput()
+                        if (
+                          inputStreetNumber !=
+                          place.address_components[j].long_name
+                        ) {
+                          place.address_components[j].long_name =
+                            inputStreetNumber
+                        }
+                        if (
+                          inputStreetNumber !=
+                          place.address_components[j].short_name
+                        ) {
+                          place.address_components[j].short_name =
+                            inputStreetNumber
+                        }
+                      }
+
+                      if (geocodingFieldVars.debug) {
+                        console.debug(
+                          '- ----- ----- ----- ----- ----- ----- found Google Info for: ' +
+                            googleType
+                        )
+                      }
+                      // if(geocodingFieldVars.debug) {console.log(geocodingFieldVars.relatedFields[formField]);}
+                      for (var fieldType in geocodingFieldVars.relatedFields[
+                        formField
+                      ]) {
+                        if (
+                          geocodingFieldVars.relatedFields[
+                            formField
+                          ].hasOwnProperty(fieldType)
+                        ) {
+                          if (geocodingFieldVars.debug) {
+                            console.debug(
+                              '- ----- ----- ----- ----- ----- ----- ----- ----- ----- with form field checking: ' +
+                                fieldType +
+                                ' is the same as google type: ' +
+                                googleType
+                            )
+                          }
+                          if (fieldType == googleType) {
+                            var googleVariable =
+                              geocodingFieldVars.relatedFields[formField][
+                                fieldType
+                              ]
+                            var value =
+                              place.address_components[j][googleVariable]
+                            if (jQuery.inArray(value, previousValues) == -1) {
+                              previousValues.push(value)
+                              if (geocodingFieldVars.debug) {
+                                console.debug(
+                                  '- ***** ***** ***** ***** ***** ***** ***** ***** ***** ***** ***** ***** setting: ' +
+                                    formField +
+                                    ' to ' +
+                                    value +
+                                    ', using ' +
+                                    googleVariable +
+                                    ' in google address'
+                                )
+                              }
+                              previousValueForThisFormField = ''
+                              value = value.trim()
+                              if (googleType == 'subpremise') {
+                                value = value + '/'
+                              }
+                              // in input field
+                              if (fieldToSet.is('input')) {
+                                var previousValueForThisFormField = jQuery(
+                                  'input[name="' + formField + '"]'
+                                ).val()
+                                value =
+                                  previousValueForThisFormField + ' ' + value
+                              }
+                              if (fieldToSet.is('textarea')) {
+                                var previousValueForThisFormField = jQuery(
+                                  'textarea[name="' + formField + '"]'
+                                ).val()
+                                value =
+                                  previousValueForThisFormField + ' ' + value
+                              }
+                              if (fieldToSet.is('select')) {
+                                // check available options
+                                // compare value to be set against available options
+                                // if value to be set does not exist, show error message
+                                // else do nothing
+                                var match = false
+                                $(fieldToSet)
+                                  .find('option')
+                                  .each(function () {
+                                    var option = jQuery(this).val()
+                                    if (option == value) {
+                                      match = true
+                                    }
+                                  })
+                                if (!match) {
+                                  var id = jQuery(fieldToSet).attr('id')
+                                  var label = jQuery('label[for="' + id + '"')
+                                  var labelString = jQuery(label).text()
+                                  alert(
+                                    geocodingFieldVars.selectedOptionNotAllowed +
+                                      ' ' +
+                                      labelString +
+                                      '.'
+                                  )
+                                  // jQuery(fieldToSet).focus()
+                                }
+                              }
+                              fieldToSet.val(value.trim())
+                              geocodingFieldVars.setResults('yes')
+                              // holderToSet.addClass("geoCodingSet");
+                            } else {
+                              if (geocodingFieldVars.debug) {
+                                console.debug(
+                                  '- ----- ----- ----- ----- ----- ----- ----- ----- ----- data already used: ' +
+                                    value
+                                )
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  if (geocodingFieldVars.debug) {
+                    console.debug(
+                      'E ----- ----- ----- could not find form field with ID: #' +
+                        formField +
+                        ''
+                    )
+                  }
+                }
+              }
+              geocodingFieldVars.entryFieldLeftLabel.text(
+                geocodingFieldVars.findNewAddressText
+              )
+            }
+
+            geocodingFieldVars.entryField.val('')
+            geocodingFieldVars.entryField.attr('placeholder', '')
+          } else {
+            geocodingFieldVars.entryField.val(
+              geocodingFieldVars.errorMessageAddressNotFound
             )
           }
-          continue
+        } else {
+          geocodingFieldVars.entryField.val(
+            geocodingFieldVars.errorMessageMoreSpecific
+          )
+          // reset links
+          mapLink
+            .attr('href', geocodingFieldVars.urlForViewGoogleMapLink)
+            .html('')
         }
-        fieldToSet.show().val('')
-        if (geocodingFieldVars.debug) {
-          console.debug('- checking form field: ' + formField)
-        }
-
-        for (var j = 0; j < place.address_components.length; j++) {
-          var component = place.address_components[j]
-          for (var k = 0; k < component.types.length; k++) {
-            var googleType = component.types[k]
-
-            // keep the street number the user actually typed
-            if (googleType === 'street_number') {
-              var inputStreetNumber =
-                geocodingFieldVars.getStreetNumberFromInput()
-              if (inputStreetNumber) {
-                component.long_name = inputStreetNumber
-                component.short_name = inputStreetNumber
+        geocodingFieldVars.updateEntryFieldStatus()
+        if (geocodingFieldVars.hasResults()) {
+          geocodingFieldVars.showFields()
+          // this is done last to make sure that if the alert is shown then the filled in fields filled won't be hidden
+          if (typeof place !== 'undefined') {
+            if (typeof place.types !== 'undefined') {
+              if (!geocodingFieldVars.allowedTypes.contains(place.types)) {
+                setTimeout(function () {
+                  // make sure the fields are shown
+                  geocodingFieldVars.showFields()
+                }, 0)
               }
-            }
-
-            var mapping = geocodingFieldVars.relatedFields[formField]
-            for (var fieldType in mapping) {
-              if (!Object.prototype.hasOwnProperty.call(mapping, fieldType)) {
-                continue
-              }
-              if (fieldType !== googleType) {
-                continue
-              }
-              var googleVariable = mapping[fieldType]
-              var value = component[googleVariable]
-              if (typeof value !== 'string' || value === '') {
-                continue
-              }
-              if (jQuery.inArray(value, previousValues) !== -1) {
-                if (geocodingFieldVars.debug) {
-                  console.debug('- ----- data already used: ' + value)
-                }
-                continue
-              }
-              previousValues.push(value)
-              if (geocodingFieldVars.debug) {
-                console.debug(
-                  '- ***** setting: ' +
-                    formField +
-                    ' to ' +
-                    value +
-                    ' (' +
-                    googleVariable +
-                    ')'
-                )
-              }
-              value = value.trim()
-              if (googleType === 'subpremise') {
-                value = value + '/'
-              }
-              if (fieldToSet.is('input') || fieldToSet.is('textarea')) {
-                value = (fieldToSet.val() || '') + ' ' + value
-              }
-              if (
-                fieldToSet.is('select') &&
-                !geocodingFieldVars.selectHasOption(fieldToSet, value.trim())
-              ) {
-                var label = geocodingFieldVars.getLabelTextFor(fieldToSet)
-                window.alert(
-                  geocodingFieldVars.selectedOptionNotAllowed +
-                    ' ' +
-                    label +
-                    '.'
-                )
-              }
-              fieldToSet.val(value.trim())
-              geocodingFieldVars.setResults('yes')
             }
           }
         }
       }
-
-      geocodingFieldVars.entryFieldLeftLabel.text(
-        geocodingFieldVars.findNewAddressText
-      )
-      geocodingFieldVars.setVisibleInputValue('')
-
-      geocodingFieldVars.updateEntryFieldStatus()
-      if (geocodingFieldVars.hasResults()) {
-        geocodingFieldVars.showFields()
-        if (
-          Array.isArray(geocodingFieldVars.allowedTypes) &&
-          geocodingFieldVars.allowedTypes.length > 0 &&
-          Array.isArray(place.types) &&
-          !geocodingFieldVars.containsAll(
-            geocodingFieldVars.allowedTypes,
-            place.types
-          )
-        ) {
-          // make sure the fields stay visible after any alert()
-          window.setTimeout(function () {
-            geocodingFieldVars.showFields()
-          }, 0)
-        }
-      }
     },
 
-    /**
-     * @param String formField
-     * @return jQueryObject
-     */
-    getRelatedField: function (formField) {
-      return jQuery(
-        "input[name='" +
-          formField +
-          "'],select[name='" +
-          formField +
-          "'],textarea[name='" +
-          formField +
-          "']"
-      )
-    },
-
-    /**
-     * @param jQueryObject select
-     * @param String value
-     * @return Boolean
-     */
-    selectHasOption: function (select, value) {
-      var match = false
-      select.find('option').each(function () {
-        if (jQuery(this).val() === value) {
-          match = true
-        }
-      })
-      return match
-    },
-
-    /**
-     * @param jQueryObject field
-     * @return String
-     */
-    getLabelTextFor: function (field) {
-      var id = field.attr('id')
-      if (!id) {
-        return ''
-      }
-      return jQuery('label[for="' + id + '"]').text()
-    },
-
-    /**
-     * @param Array haystack
-     * @param Array needles
-     * @return Boolean
-     */
-    containsAll: function (haystack, needles) {
-      return needles.every(function (item) {
-        return haystack.indexOf(item) !== -1
-      })
-    },
-
-    /**
-     * @return String
-     */
     getStreetNumberFromInput: function () {
-      var input = geocodingFieldVars.entryField.val() || ''
-      var position = input.indexOf(' ')
-      if (position > 0) {
-        return input.substr(0, position)
+      var streetNumber = ''
+      var input = geocodingFieldVars.entryField.val()
+      if (input.indexOf(' ')) {
+        streetNumber = input.substr(0, input.indexOf(' '))
       }
-      return ''
+      return streetNumber
     },
 
     fieldsShownOnLoad: false,
@@ -1057,24 +765,26 @@ var GoogleAddressField = function (fieldName) {
      * shows the address fields
      */
     showFields: function () {
-      var focusField = null
+      var form = geocodingFieldVars.entryField.closest('form')
+      var formValid = true
+      var focusField = ''
       for (var formField in geocodingFieldVars.relatedFields) {
-        if (
-          !Object.prototype.hasOwnProperty.call(
-            geocodingFieldVars.relatedFields,
-            formField
-          )
-        ) {
-          continue
-        }
-        var fieldToSet = geocodingFieldVars.getRelatedField(formField)
-        var holderToSet = fieldToSet.closest('div.field')
+        var fieldToSet = jQuery(
+          "input[name='" +
+            formField +
+            "'],select[name='" +
+            formField +
+            "'],textarea[name='" +
+            formField +
+            "']"
+        )
+        var holderToSet = jQuery(fieldToSet).closest('div.field')
         if (fieldToSet.attr('type') !== 'hidden') {
           focusField = fieldToSet
           holderToSet.removeClass('hide').addClass('show')
-          holderToSet
+          var input = holderToSet
             .find(
-              "select[data-has-required='yes'], input[data-has-required='yes'], textarea[data-has-required='yes']"
+              "select[data-has-required='yes'], input[data-has-required='yes']"
             )
             .each(function (i, el) {
               jQuery(el)
@@ -1084,127 +794,120 @@ var GoogleAddressField = function (fieldName) {
         }
       }
 
-      if (
-        focusField &&
-        focusField.length &&
-        geocodingFieldVars.fieldsShownOnLoad
-      ) {
+      // focus on the last field so the user sees there filled in addresses
+      // this is neccessary because the google address field is emptied after an address is selected
+      // and when the viewMap link/image is loaded the other address fields can get push out of sight
+      if (focusField.length && this.fieldsShownOnLoad) {
+        this.fieldsShownOnLoad = true
         focusField.focus()
       }
-      geocodingFieldVars.fieldsShownOnLoad = true
 
       geocodingFieldVars.entryField.removeAttr('required')
       geocodingFieldVars.entryFieldHolder.removeAttr('required')
-      geocodingFieldVars.setVisibleInputRequired(false)
-      geocodingFieldVars.entryFieldHolder.prev().show()
+      jQuery(geocodingFieldVars.entryFieldHolder).prev().show()
     },
 
     /**
      * hides the address fields
      */
     hideFields: function () {
-      if (geocodingFieldVars.alwaysShowFields === true) {
+      if (this.alwaysShowFields === true) {
         return
       }
       var makeItRequired = false
+      // hide fields to be completed for now...
       for (var formField in geocodingFieldVars.relatedFields) {
-        if (
-          !Object.prototype.hasOwnProperty.call(
-            geocodingFieldVars.relatedFields,
-            formField
-          )
-        ) {
-          continue
+        var fieldToSet = jQuery(
+          "input[name='" +
+            formField +
+            "'],select[name='" +
+            formField +
+            "'],textarea[name='" +
+            formField +
+            "']"
+        )
+        var holderToSet = jQuery(fieldToSet).closest('div.field')
+        if (fieldToSet.attr('type') !== 'hidden') {
+          if (
+            !holderToSet.hasClass(geocodingFieldVars.classForUncompletedField)
+          ) {
+            holderToSet.removeClass('show').addClass('hide')
+            var input = holderToSet
+              .find(
+                "select[required='required'], input[required='required'], textarea[required='required']"
+              )
+              .each(function (i, el) {
+                jQuery(el)
+                  .attr('data-has-required', 'yes')
+                  .removeAttr('required')
+                makeItRequired = true
+              })
+          }
         }
-        var fieldToSet = geocodingFieldVars.getRelatedField(formField)
-        var holderToSet = fieldToSet.closest('div.field')
-        if (fieldToSet.attr('type') === 'hidden') {
-          continue
-        }
-        if (holderToSet.hasClass(geocodingFieldVars.classForUncompletedField)) {
-          continue
-        }
-        holderToSet.removeClass('show').addClass('hide')
-        holderToSet
-          .find(
-            "select[required='required'], input[required='required'], textarea[required='required']"
-          )
-          .each(function (i, el) {
-            jQuery(el).attr('data-has-required', 'yes').removeAttr('required')
-            makeItRequired = true
-          })
       }
-
       if (
         geocodingFieldVars.entryFieldHolder.is(':visible') &&
         makeItRequired
       ) {
-        // the original input is visually hidden when the new element is in
-        // use, so the requirement lives on the visible lookup input instead.
-        if (!geocodingFieldVars.usingNewApi) {
-          geocodingFieldVars.entryField.attr('required', 'required')
-        }
+        geocodingFieldVars.entryField.attr('required', 'required')
         geocodingFieldVars.entryFieldHolder.attr('required', 'required')
-        geocodingFieldVars.setVisibleInputRequired(true)
       } else {
         geocodingFieldVars.entryField.removeAttr('required')
         geocodingFieldVars.entryFieldHolder.removeAttr('required')
-        geocodingFieldVars.setVisibleInputRequired(false)
       }
     },
 
     /**
-     * do the fields to be completed already have values?
+     * do the fields to be completed already have
+     * values
      * @return Boolean
      */
     alreadyHasValues: function () {
       var empty = 0
       var count = 0
+      // hide fields to be completed for now...
       for (var formField in geocodingFieldVars.relatedFields) {
-        if (
-          !Object.prototype.hasOwnProperty.call(
-            geocodingFieldVars.relatedFields,
-            formField
-          )
-        ) {
-          continue
-        }
-        var holderToSet = geocodingFieldVars
-          .getRelatedField(formField)
-          .closest('div.field')
-        holderToSet.find('select, input, textarea').each(function (i, el) {
-          count++
-          var value = jQuery(el).val()
-          if (value === '' || value === 0 || value === null) {
-            empty++
-          }
-        })
+        var fieldToSet = jQuery(
+          "input[name='" +
+            formField +
+            "'],select[name='" +
+            formField +
+            "'],textarea[name='" +
+            formField +
+            "']"
+        )
+        var holderToSet = jQuery(fieldToSet).closest('div.field')
+        jQuery(holderToSet)
+          .find('select, input, textarea')
+          .each(function (i, el) {
+            count++
+            if (jQuery(el).val() == '' || jQuery(el).val() == 0) {
+              empty++
+            }
+          })
       }
-      if (count === 0) {
-        return false
+      if (empty / count <= geocodingFieldVars.percentageToBeCompleted) {
+        return true
       }
-      return empty / count <= geocodingFieldVars.percentageToBeCompleted
+      return false
     },
 
     /**
      * removes all the data from the address fields
      */
     clearFields: function () {
+      // hide fields to be completed for now...
       for (var formField in geocodingFieldVars.relatedFields) {
-        if (
-          !Object.prototype.hasOwnProperty.call(
-            geocodingFieldVars.relatedFields,
-            formField
-          )
-        ) {
-          continue
-        }
-        geocodingFieldVars.getRelatedField(formField).val('')
+        jQuery('#' + formField)
+          .find('select, input, textarea')
+          .val('')
       }
     },
 
     /**
-     * @param String resultAsYesOrNo
+     * shows the user that there is a result.
+     *
+     * @param string
      */
     setResults: function (resultAsYesOrNo) {
       return geocodingFieldVars.entryField.attr(
@@ -1214,33 +917,47 @@ var GoogleAddressField = function (fieldName) {
     },
 
     /**
+     * tells us if results have been found
+     *
      * @return Boolean
      */
     hasResults: function () {
-      return geocodingFieldVars.entryField.attr('data-has-result') === 'yes'
+      return geocodingFieldVars.entryField.attr('data-has-result') == 'yes'
+        ? true
+        : false
     },
 
     /**
      * sets up all the various class options based on the current status
      */
     updateEntryFieldStatus: function () {
-      var value = geocodingFieldVars.entryField.val() || ''
+      var value = geocodingFieldVars.entryField.val()
       var hasResult = geocodingFieldVars.hasResults()
-      var mapLink = geocodingFieldVars.entryFieldHolder.find(
-        geocodingFieldVars.viewGoogleMapLinkSelector
-      )
+      var hasText = value.length > 1
       if (hasResult) {
+        geocodingFieldVars.entryFieldHolder.addClass(
+          geocodingFieldVars.selectedClass
+        )
+        geocodingFieldVars.entryFieldHolder.removeClass(
+          geocodingFieldVars.useMeClass
+        )
+        // swap links:
         geocodingFieldVars.entryFieldHolder
-          .addClass(geocodingFieldVars.selectedClass)
-          .removeClass(geocodingFieldVars.useMeClass)
-        mapLink.show()
+          .find(geocodingFieldVars.viewGoogleMapLinkSelector)
+          .show()
       } else {
+        geocodingFieldVars.entryFieldHolder.removeClass(
+          geocodingFieldVars.selectedClass
+        )
+        geocodingFieldVars.entryFieldHolder.addClass(
+          geocodingFieldVars.useMeClass
+        )
+        // swap links:
         geocodingFieldVars.entryFieldHolder
-          .removeClass(geocodingFieldVars.selectedClass)
-          .addClass(geocodingFieldVars.useMeClass)
-        mapLink.hide()
+          .find(geocodingFieldVars.viewGoogleMapLinkSelector)
+          .hide()
       }
-      if (value.length > 1) {
+      if (hasText) {
         geocodingFieldVars.entryField.addClass(geocodingFieldVars.hasTextClass)
       } else {
         geocodingFieldVars.entryField.removeClass(
@@ -1250,54 +967,89 @@ var GoogleAddressField = function (fieldName) {
     },
 
     /**
-     * @param String escapedLocation
-     * @return String|undefined
+     *
+     * @return NULL | String
      */
     getStaticMapImage: function (escapedLocation) {
-      if (!geocodingFieldVars.googleStaticMapLink) {
-        return
+      if (geocodingFieldVars.googleStaticMapLink) {
+        var string = geocodingFieldVars.googleStaticMapLink
+        string = string.replace('[ADDRESS]', escapedLocation, 'gi')
+        string = string.replace('[ADDRESS]', escapedLocation, 'gi')
+        string = string.replace('[ADDRESS]', escapedLocation, 'gi')
+        var maxWidth = geocodingFieldVars.entryFieldHolder
+          .find('input')
+          .outerWidth()
+        if (!maxWidth) {
+          maxWidth = geocodingFieldVars.defaultWidthOfStaticImage
+        }
+        if (maxWidth) {
+          maxWidth = Math.round(maxWidth)
+          string = string.replace('[MAXWIDTH]', maxWidth, 'gi')
+          string = string.replace('[MAXWIDTH]', maxWidth, 'gi')
+        }
+        var maxHeight = maxWidth
+        if (!maxHeight) {
+          maxHeight = geocodingFieldVars.defaultHeightOfStaticImage
+        }
+        if (maxHeight) {
+          maxHeight = Math.round(maxHeight)
+          string = string.replace('[MAXHEIGHT]', maxHeight, 'gi')
+          string = string.replace('[MAXHEIGHT]', maxHeight, 'gi')
+        }
+        return string
       }
-      var string = geocodingFieldVars.googleStaticMapLink
-      string = string.split('[ADDRESS]').join(escapedLocation)
-      var maxWidth = geocodingFieldVars.entryFieldHolder
-        .find('input')
-        .outerWidth()
-      if (!maxWidth) {
-        maxWidth = geocodingFieldVars.defaultWidthOfStaticImage
+    },
+
+    getfirstResult: function (predictions, status) {
+      if (status == google.maps.places.PlacesServiceStatus.OK) {
+        var result = predictions[0]
+        geocodingFieldVars.placesService.getDetails(
+          {
+            placeId: result.place_id
+          },
+          geocodingFieldVars.loadExistingAddress
+        )
       }
-      maxWidth = Math.round(maxWidth)
-      var maxHeight = Math.round(
-        maxWidth || geocodingFieldVars.defaultHeightOfStaticImage
-      )
-      string = string.split('[MAXWIDTH]').join(maxWidth)
-      string = string.split('[MAXHEIGHT]').join(maxHeight)
-      return string
+    },
+
+    loadExistingAddress: function (place, status) {
+      if (status == google.maps.places.PlacesServiceStatus.OK) {
+        geocodingFieldVars.fillInAddress(place)
+      }
     },
 
     /**
-     * kept for backwards compatibility with the old API.
+     * look up default address and apply it
+     *
      */
     loadDefaultAddress: function () {
-      geocodingFieldVars.geocodeAddress(geocodingFieldVars.defaultAddress)
+      var myObject = this
+      var geocoder = new google.maps.Geocoder()
+      var config = {}
+      config['address'] = myObject.defaultAddress
+      geocoder.geocode(config, function (results, status) {
+        if (status == google.maps.GeocoderStatus.OK) {
+          if (results.length > 0) {
+            myObject.fillInAddress(results[0])
+          }
+        }
+      })
     }
   }
 
   // Expose public API
   return {
     getVar: function (variableName) {
-      if (
-        Object.prototype.hasOwnProperty.call(geocodingFieldVars, variableName)
-      ) {
+      if (geocodingFieldVars.hasOwnProperty(variableName)) {
         return geocodingFieldVars[variableName]
       }
     },
     setVar: function (variableName, value) {
       for (var key in geocodingFieldVars) {
-        if (!Object.prototype.hasOwnProperty.call(geocodingFieldVars, key)) {
-          continue
-        }
-        if (key.toLowerCase() === String(variableName).toLowerCase()) {
-          geocodingFieldVars[key] = value
+        if (geocodingFieldVars.hasOwnProperty(key)) {
+          if (key.toLowerCase() == variableName) {
+            geocodingFieldVars[key] = value
+          }
         }
       }
       return this
@@ -1307,4 +1059,10 @@ var GoogleAddressField = function (fieldName) {
       return this
     }
   }
+}
+
+Array.prototype.contains = function (array) {
+  return array.every(function (item) {
+    return this.indexOf(item) !== -1
+  }, this)
 }
