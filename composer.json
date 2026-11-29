@@ -27,6 +27,7 @@
         }
     ],
     "require": {
+        "php": "^8.3",
         "silverstripe/framework": "^6.0"
     },
     "minimum-stability": "dev",
