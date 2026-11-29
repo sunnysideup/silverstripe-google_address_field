@@ -94,10 +94,12 @@ class GoogleAddressField extends TextField
         if ($api) {
             $array[] = $api
                 . '?'
-                . '&libraries=places'
+                . 'libraries=places'
+                . '&loading=async'
+                // . '&v=weekly'
+                . '&callback=kickstartGoogleAddressField'
                 . '&key=' . Config::inst()->get(GoogleAddressField::class, 'api_key');
         }
-
         if ($js) {
             $array[] = $js;
         }
@@ -255,13 +257,11 @@ class GoogleAddressField extends TextField
     public function RightTitle()
     {
         $rightTitle = $this->renderWith('Sunnysideup/GoogleAddressField/GoogleAddressFieldRightTitle');
-        $obj = null;
         if (strlen(trim($rightTitle)) !== 0) {
-            /** @var DBHTMLText $obj */
-            $obj = DBHTMLText::create_field('HTMLText', $rightTitle);
+            return DBHTMLText::create_field('HTMLText', $rightTitle);
         }
 
-        return $obj;
+        return null;
     }
 
     /**
